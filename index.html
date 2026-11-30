@@ -371,7 +371,7 @@ const TABS = {
       saldo: sumar(ps.filter(p => !p.esperaCerrada), 'saldo'), esperando: ps.some((x) => x.esperando), facturas: ps.flatMap((x) => x.facturas), esperadas: ps.flatMap((x) => x.esperadas),
     }));
     const estadoPago = x => x.esperaCerrada ? '<span class="tag t-azul">Espera cerrada</span>' : !x.esperando
-      ? `<span class="tag t-verde">${x.facturas.length} fact.</span>` : `<span class="tag t-ambar">${x.saldo ? 'saldo ' + corto(x.saldo) : 'espera'}</span>`;
+      ? `<span class="tag t-verde">${x.facturas.length} fact.</span>` : `<span class="tag t-ambar">${x.saldo ? 'saldo ' + gs(x.saldo) : 'espera'}</span>`;
     const columnas = porSaldo ? [
       { k: 'proveedor', t: 'Proveedor' }, { k: 'saldoFavor', t: 'Saldo a favor', tipo: 'gs' }, { k: 'fecha', t: 'Último pago', tipo: 'fecha' },
       { k: 'referencia', t: 'Pagos con saldo', opt: true },
