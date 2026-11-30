@@ -227,9 +227,19 @@ function select(k, etiqueta, valores, formato = (v) => v) {
     `<option value="${esc(v)}"${v === actual ? ' selected' : ''}>${esc(formato(v))}</option>`).join('')}</select>`;
 }
 const buscar = (texto = 'Buscar') => `<label class="buscar">${ICONO_BUSCAR}<input type="search" data-f="q" placeholder="${esc(texto)}..." value="${esc(f('q'))}" aria-label="${esc(texto)}"></label>`;
-const coincide = (fila, campos) => {
+const coincide = (fila, campos, importe) => {
   const q = f('q').trim().toLowerCase();
-  return !q || campos.some((c) => String(Array.isArray(fila[c]) ? fila[c].join(' ') : fila[c] ?? '').toLowerCase().includes(q));
+  if (!q) return true;
+  const valores = campos.map(c => fila[c] ?? '');
+  if (valores.some(v => String(Array.isArray(v) ? v.join(' ') : v).toLowerCase().includes(q))) return true;
+  if (importe == null) return false;
+  const digitos = v => String(v).replace(/[.\s-]/g, '');
+  const numero = digitos(q.replace(/^gs?\.?\s*/i, ''));
+  if (!/^\d+$/.test(numero)) return false;
+  return String(importe) === numero || valores.flat().some(v => {
+    const candidato = digitos(v);
+    return /^\d+$/.test(candidato) && candidato.includes(numero);
+  });
 };
 const resumen = (lista, campo) => `${lista.length} · ${corto(lista.reduce((s, x) => s + (Number(x[campo]) || 0), 0))}`;
 const tabla = (cabeza, filas) => `<table class="mini"><thead><tr>${cabeza.map(([t, d]) => `<th${d ? ' class="der-al"' : ''}>${esc(t)}</th>`).join('')}</tr></thead><tbody>${filas.join('')}</tbody></table>`;
@@ -250,33 +260,56 @@ const sumar = (lista, k) => lista.reduce((s, x) => s + (Number(x[k]) || 0), 0);
 const internos = new Set();
 const desplegable = (k, resumenHtml, cuerpo) =>
   `<details class="it" data-k="${esc(k)}"${internos.has(k) ? ' open' : ''}><summary>${ICONO_CHEV}${resumenHtml}</summary><div>${cuerpo}</div></details>`;
-const tagFactura = (fa) => fa.pagada ? '<span class="tag t-verde">Pagada</span>'
-  : ((d) => `<span class="tag ${d > 30 ? 't-rojo' : d > 15 ? 't-ambar' : 't-azul'}">${d} d</span>`)(dias(fa.fecha) || 0);
+const tagFactura = (fa) => fa.vinculoPago === 'REVISAR' ? '<span class="tag t-ambar">Revisar vínculo</span>'
+  : fa.pagada ? '<span class="tag t-verde">Pagada</span>'
+  : ((d) => `<span class="tag ${d > 30 ? 't-rojo' : d > 15 ? 't-ambar' : 't-azul'}">${d} d</span>`)(fa.dias || dias(fa.fecha) || 0);
 const renglonesTabla = (renglones) => renglones.length ? tabla([['Producto'], ['Cantidad', 1], ['Subtotal', 1]], renglones.map((i) =>
   `<tr><td>${esc(i.producto)}${i.sinAsignar ? ' <span class="tag t-ambar">sin asignar</span>' : ''}</td><td class="der-al n">${cant(i.cantidad)} ${esc(i.unidad)}</td><td class="der-al n">${gs(i.subtotal)}</td></tr>`))
   : '<span class="tenue">Sin renglones cargados.</span>';
-const detalleFactura = (fa) => `<div class="grilla"><span>Número <b>${esc(fa.numero)}</b></span><span>Medio <b>${esc(fa.medio || '—')}</b></span>
+const rotulosVinculo = { VINCULADA: 'Con pago vinculado', REVISAR: 'Vínculo por revisar', SIN_VINCULO: 'Pagada sin vínculo' };
+function detalleVinculoPago(fa) {
+  if (!fa.vinculoPago) return '';
+  const pagoIds = new Set(fa.pagosIds ?? []);
+  const pagos = datos.pagos.filter(p => pagoIds.has(p.id));
+  const mensaje = {
+    REVISAR: 'La factura y el registro de pagos no coinciden.',
+    SIN_VINCULO: 'Figura pagada sin un pago vinculado en Compras.',
+    EFECTIVO: 'Figura pagada en efectivo.',
+    PENDIENTE: 'Todavía no tiene un pago vinculado.',
+  }[fa.vinculoPago];
+  return `<div class="titulo-det">Pago de la factura</div>${mensaje ? `<p class="grilla">${mensaje}</p>` : ''}
+    ${pagos.map(p => `<div class="grilla"><span>Referencia <b class="n">${esc(p.referencia || '—')}</b></span>
+      <span>Fecha <b>${esc(p.fecha || '—')}</b></span><span>Medio <b>${esc(p.medio || '—')}</b></span>
+      <span>Total del pago <b class="n">G. ${gs(p.monto)}</b></span>
+      ${p.saldo ? `<span>${p.esperaCerrada ? 'Diferencia al cerrar' : 'Saldo sin factura'} <b class="n">G. ${gs(p.saldo)}</b></span>` : ''}</div>`).join('')}`;
+}
+const detalleFactura = (fa, incluirPago = true) => `<div class="grilla"><span>Número <b>${esc(fa.numero)}</b></span><span>Medio <b>${esc(fa.medio || '—')}</b></span>
   <span>Local <b>${esc(fa.local || '—')}</b></span>${fa.pagada ? `<span>Pagada <b>${esc(fa.fecha_pago || '—')}</b></span>` : ''}</div>
+  ${incluirPago ? detalleVinculoPago(fa) : ''}
   ${renglonesTabla(datos.items.filter((i) => i.factura === fa.id))}`;
-const facturaDesplegable = (fa, conProveedor) => desplegable('f:' + fa.id,
+const facturaDesplegable = (fa, conProveedor, incluirPago = true) => desplegable('f:' + fa.id,
   `<span class="n">${esc(fa.fecha)}</span>${conProveedor ? `<b>${esc(fa.proveedor)}</b>` : ''}<span>${esc(fa.numero)}</span><span class="n">${gs(fa.total)}</span>${tagFactura(fa)}`,
-  detalleFactura(fa));
+  detalleFactura(fa, incluirPago));
 
 // Columna: { k, t, tipo: texto|gs|num|fecha|dias, opt (se oculta en celular), html (celda propia) }
 const TABS = {
   facturas() {
     const lista = datos.facturas;
-    const estado = f('estado', 'no');
-    const base = lista.filter((x) => (!f('proveedor') || x.proveedor === f('proveedor')) && (!f('mes') || mesDe(x.fecha) === f('mes')) &&
-      (!f('local') || x.local === f('local')) && coincide(x, ['proveedor', 'numero', 'medio', 'local']));
+    const estado = f('estado', f('q').trim() || f('vinculo') ? '' : 'no');
+    const referencias = new Map(datos.pagos.map(p => [p.id, p.referencia]));
+    const base = lista.filter(x => (!f('proveedor') || x.proveedor === f('proveedor')) && (!f('mes') || mesDe(x.fecha) === f('mes')) &&
+      (!f('local') || x.local === f('local')) && (!f('vinculo') || x.vinculoPago === f('vinculo')) &&
+      coincide({ ...x, referencias: (x.pagosIds ?? []).map(id => referencias.get(id)).filter(Boolean) },
+        ['proveedor', 'numero', 'medio', 'local', 'referencias'], x.total));
     const no = base.filter((x) => !x.pagada), si = base.filter((x) => x.pagada);
     const filtros = [
       seg('vista', MODOS, modo()),
-      seg('estado', [['no', 'No pagadas', resumen(no, 'total')], ['si', 'Pagadas', resumen(si, 'total')], ['', 'Todas', resumen(base, 'total')]], 'no'),
+      seg('estado', [['no', 'No pagadas', resumen(no, 'total')], ['si', 'Pagadas', resumen(si, 'total')], ['', 'Todas', resumen(base, 'total')]], estado),
+      select('vinculo', 'Vínculo de pago', Object.keys(rotulosVinculo), v => rotulosVinculo[v]),
       select('proveedor', 'Proveedor', unicos(lista.map((x) => x.proveedor))),
       select('mes', 'Mes', unicos(lista.map((x) => mesDe(x.fecha))).reverse(), nombreMes),
       select('local', 'Local', unicos(lista.map((x) => x.local))),
-      buscar('Buscar factura'),
+      buscar('Número, proveedor, importe o referencia'),
     ];
     const conDias = (x) => ({ ...x, dias: x.pagada ? '' : dias(x.fecha) });
     const elegidas = (estado === 'no' ? no : estado === 'si' ? si : base).map(conDias);
@@ -284,14 +317,14 @@ const TABS = {
       const pendientes = fs.filter((x) => !x.pagada);
       return { total: sumar(fs, 'total'), fecha: masNueva(fs, 'fecha'), fecha_pago: masNueva(fs, 'fecha_pago'), numero: `${fs.length} facturas`,
         medio: unicos(fs.map((x) => x.medio)).join(', '), local: unicos(fs.map((x) => x.local)).join(', '),
-        pagada: !pendientes.length, dias: pendientes.length ? Math.max(...pendientes.map((x) => x.dias || 0)) : '' };
+        pagada: !pendientes.length, vinculoPago: fs.some(x => x.vinculoPago === 'REVISAR') ? 'REVISAR' : '',
+        dias: pendientes.length ? Math.max(...pendientes.map((x) => x.dias || 0)) : '' };
     });
     const columnas = [
       { k: 'proveedor', t: 'Proveedor' }, { k: 'total', t: 'Total', tipo: 'gs' }, { k: 'fecha', t: 'Fecha', tipo: 'fecha' },
       { k: 'numero', t: 'Número', opt: true }, { k: 'medio', t: 'Medio', opt: true }, { k: 'local', t: 'Local', opt: true },
       estado === 'si' ? { k: 'fecha_pago', t: 'Pagada', tipo: 'fecha', opt: true }
-        : { k: 'dias', t: 'Días', tipo: 'num', html: (x) => x.pagada ? '<span class="tag t-verde">Pagada</span>'
-          : `<span class="tag ${x.dias > 30 ? 't-rojo' : x.dias > 15 ? 't-ambar' : 't-azul'}">${x.dias} d</span>` },
+        : { k: 'dias', t: 'Días / estado', tipo: 'num', html: tagFactura },
     ];
     const detalleGrupo = (x) => {
       const sub = vista.sub[x.id] ?? 'factura';
@@ -314,20 +347,20 @@ const TABS = {
 
   pagos() {
     const lista = datos.pagos.map((x, i) => ({ ...x, id: x.id ?? 'p' + i }));
-    const estado = f('estado', 'esperando');
+    const estado = f('estado', f('q').trim() ? '' : 'esperando');
     const base = lista.filter((x) => (!f('proveedor') || x.proveedor === f('proveedor')) && (!f('mes') || mesDe(x.fecha) === f('mes')) &&
-      (!f('medio') || x.medio === f('medio')) && coincide(x, ['proveedor', 'referencia', 'medio', 'facturas', 'esperadas']));
+      (!f('medio') || x.medio === f('medio')) && coincide(x, ['proveedor', 'referencia', 'medio', 'facturas', 'esperadas'], x.monto));
     const porSaldo = modo() === 'saldo';
     const esp = base.filter(x => !x.adelanto && x.esperando), aso = base.filter(x => !x.adelanto && !x.esperando && !x.esperaCerrada);
     const adelantos = base.filter(x => x.adelanto), cerrados = base.filter(x => x.esperaCerrada);
     const filtros = [
       seg('vista', [...MODOS, ['saldo', 'Saldo a favor']], modo()),
       ...(!porSaldo ? [seg('estado', [['esperando', 'Esperando factura', resumen(esp, 'monto')], ['asociados', 'Asociados', resumen(aso, 'monto')],
-        ['adelantos', 'Adelantos', resumen(adelantos, 'monto')], ['cerrados', 'Espera cerrada', cerrados.length], ['', 'Todos', base.length]], 'esperando')] : []),
+        ['adelantos', 'Adelantos', resumen(adelantos, 'monto')], ['cerrados', 'Espera cerrada', cerrados.length], ['', 'Todos', base.length]], estado)] : []),
       select('proveedor', 'Proveedor', unicos(lista.map((x) => x.proveedor))),
       select('mes', 'Mes', unicos(lista.map((x) => mesDe(x.fecha))).reverse(), nombreMes),
       select('medio', 'Medio', unicos(lista.map((x) => x.medio))),
-      buscar('Buscar pago'),
+      buscar('Referencia, proveedor, importe o factura'),
     ];
     const elegidos = porSaldo ? base.filter(p => p.saldoFavor > 0) :
       ({ esperando: esp, asociados: aso, adelantos, cerrados }[estado] ?? base);
@@ -347,18 +380,21 @@ const TABS = {
       { k: 'medio', t: 'Medio', opt: true }, { k: 'referencia', t: 'Referencia', opt: true },
       { k: 'saldo', t: 'Estado', tipo: 'gs', html: x => x.adelanto ? `<span class="tag t-azul">${esc(x.estadoAdelanto)}</span>` : estadoPago(x) },
     ];
-    // La pagina recibe el numero de cada factura aplicada; se busca la factura del mismo proveedor para mostrar sus productos.
-    const facturaDe = (p, numero) => {
-      const mismas = datos.facturas.filter((fa) => fa.numero === numero);
-      return mismas.find((fa) => clave(fa.proveedor) === clave(p.proveedor)) ?? (mismas.length === 1 ? mismas[0] : null);
-    };
+    const facturasPorId = new Map(datos.facturas.map(fa => [fa.id, fa]));
     const detallePago = (p) => {
-      const aplicadas = p.facturas.map((n) => [n, facturaDe(p, n)]);
+      const aplicadas = Array.isArray(p.documentos) ? p.documentos.map(d => {
+        const fa = d.tipo === 'factura' && facturasPorId.get(d.id);
+        if (fa) return facturaDesplegable(fa, clave(fa.proveedor) !== clave(p.proveedor), false);
+        const texto = d.tipo === 'nota' ? 'Nota de pedido · G. ' + gs(d.total) : 'Documento no encontrado';
+        return `<span class="chip">${texto}</span>`;
+      }) : p.facturas.map(n => {
+        const candidatas = datos.facturas.filter(fa => fa.numero === n && clave(fa.proveedor) === clave(p.proveedor));
+        return candidatas.length === 1 ? facturaDesplegable(candidatas[0], false, false) : `<span class="chip">${esc(n)}</span>`;
+      });
       return `<div class="grilla"><span>Medio <b>${esc(p.medio || '—')}</b></span><span>Referencia <b class="n">${esc(p.referencia || '—')}</b></span>
         ${p.adelanto ? `<span>Origen del efectivo <b>${esc(p.origen)}</b></span><span>Responsable <b>${esc(p.responsable)}</b></span>` : ''}
         ${p.saldo ? `<span>${p.esperaCerrada ? 'Diferencia al cerrar' : 'Saldo sin factura'} <b class="n">${gs(p.saldo)}</b></span>` : ''}</div>
-        ${aplicadas.length ? `<div class="titulo-det">Facturas aplicadas</div>${aplicadas.map(([n, fa]) => fa ? facturaDesplegable(fa, clave(fa.proveedor) !== clave(p.proveedor))
-          : `<span class="chip">${esc(n)}</span>`).join('')}` : ''}
+        ${aplicadas.length ? `<div class="titulo-det">Documentos aplicados</div>${aplicadas.join('')}` : ''}
         ${p.esperadas.length ? `<div class="titulo-det">${p.esperaCerrada ? 'Facturas que esperaba' : 'Facturas que espera'}</div><div class="chips">${p.esperadas.map((n) => `<span class="chip">${esc(n)}</span>`).join('')}</div>` : ''}
         ${datos.puedeCerrarEspera && p.versionEspera && !p.esperaCerrada ? `<div class="acciones"><button type="button" class="boton" data-cerrar-espera="${esc(p.id)}">Quitar de la espera</button></div>` : ''}`;
     };
