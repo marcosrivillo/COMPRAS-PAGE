@@ -88,12 +88,17 @@
   tr.det > td { background: var(--abierta); padding: 4px 10px 10px 26px; white-space: normal; }
   .grilla { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 2px 0 6px; color: var(--suave); }
   .grilla b { color: var(--texto); font-weight: 500; }
+  .selector-vinculo { border: 0; margin: 0; padding: 0; min-width: 0; }
+  .selector-vinculo label { display: flex; align-items: center; gap: 7px; min-height: 30px; }
+  .selector-vinculo input { flex: none; }
   .mini { border-collapse: collapse; width: auto; min-width: min(100%, 420px); background: var(--panel); border-radius: 6px; overflow: hidden; }
   .mini th, .mini td { position: static; padding: 3px 8px; font-size: 12px; border-bottom: 1px solid var(--borde); cursor: default; }
   .titulo-det { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--tenue); margin: 6px 0 3px; }
   .chips { display: flex; flex-wrap: wrap; gap: 4px; }
   .chip { display: inline-flex; gap: 6px; align-items: baseline; padding: 2px 8px; border-radius: 999px; background: var(--panel); border: 1px solid var(--borde); font-size: 12px; }
   .chip .n { color: var(--suave); font-size: 11px; }
+  .mini .compra-marcada td { background: var(--verde-bg); }
+  .marca-compra { accent-color: var(--verde); vertical-align: middle; }
   /* Factura o pago dentro de un desplegable: una linea que se abre con sus productos */
   details.it { background: var(--panel); border: 1px solid var(--borde); border-radius: 6px; margin: 4px 0; }
   details.it > summary { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 4px 8px; cursor: pointer; list-style: none; }
@@ -133,6 +138,8 @@
   .boton.primario { background: var(--acento); border-color: var(--acento); color: var(--panel); font-weight: 600; }
   .boton.primario:hover { background: var(--acento2); color: #fff; }
   .boton:disabled { opacity: .6; cursor: wait; }
+  .boton.chico { padding: 1px 8px; font-size: 11px; margin-left: 6px; }
+  .boton.peligro:hover { border-color: var(--rojo); color: var(--rojo); }
   .error { color: var(--rojo); font-weight: 500; }
   .contador { display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 4px; border-radius: 999px; background: var(--ambar-bg); color: var(--ambar); font-size: 11px; line-height: 16px; }
   #toast { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); background: var(--texto); color: var(--panel); padding: 8px 14px; border-radius: 8px; z-index: 10; max-width: calc(100% - 32px); }
@@ -144,6 +151,7 @@
     nav button { flex: 1; padding: 6px 4px; }
     .opt { display: none; }
     td.prim { max-width: 150px; }
+    .boton.chico { display: block; margin: 4px 0 0; padding: 6px 14px; }
     select { max-width: 48%; flex: 1; }
     .seg { width: 100%; } .seg button { flex: 1; padding: 4px 4px; }
     #caja { margin: 0 6px 6px; }
@@ -261,12 +269,13 @@ const internos = new Set();
 const desplegable = (k, resumenHtml, cuerpo) =>
   `<details class="it" data-k="${esc(k)}"${internos.has(k) ? ' open' : ''}><summary>${ICONO_CHEV}${resumenHtml}</summary><div>${cuerpo}</div></details>`;
 const tagFactura = (fa) => fa.vinculoPago === 'REVISAR' ? '<span class="tag t-ambar">Revisar vínculo</span>'
+  : fa.respaldo ? '<span class="tag t-azul">Respaldo</span>'
   : fa.pagada ? '<span class="tag t-verde">Pagada</span>'
   : ((d) => `<span class="tag ${d > 30 ? 't-rojo' : d > 15 ? 't-ambar' : 't-azul'}">${d} d</span>`)(fa.dias || dias(fa.fecha) || 0);
 const renglonesTabla = (renglones) => renglones.length ? tabla([['Producto'], ['Cantidad', 1], ['Subtotal', 1]], renglones.map((i) =>
   `<tr><td>${esc(i.producto)}${i.sinAsignar ? ' <span class="tag t-ambar">sin asignar</span>' : ''}</td><td class="der-al n">${cant(i.cantidad)} ${esc(i.unidad)}</td><td class="der-al n">${gs(i.subtotal)}</td></tr>`))
   : '<span class="tenue">Sin renglones cargados.</span>';
-const rotulosVinculo = { VINCULADA: 'Con pago vinculado', REVISAR: 'Vínculo por revisar', SIN_VINCULO: 'Pagada sin vínculo' };
+const rotulosVinculo = { VINCULADA: 'Con pago vinculado', REVISAR: 'Vínculo por revisar', SIN_VINCULO: 'Pagada sin vínculo', RESPALDO: 'Respaldo de tickets' };
 function detalleVinculoPago(fa) {
   if (!fa.vinculoPago) return '';
   const pagoIds = new Set(fa.pagosIds ?? []);
@@ -276,6 +285,7 @@ function detalleVinculoPago(fa) {
     SIN_VINCULO: 'Figura pagada sin un pago vinculado en Compras.',
     EFECTIVO: 'Figura pagada en efectivo.',
     PENDIENTE: 'Todavía no tiene un pago vinculado.',
+    RESPALDO: 'Factura legal de A&L: respalda tickets, que son la deuda. No se paga.',
   }[fa.vinculoPago];
   return `<div class="titulo-det">Pago de la factura</div>${mensaje ? `<p class="grilla">${mensaje}</p>` : ''}
     ${pagos.map(p => `<div class="grilla"><span>Referencia <b class="n">${esc(p.referencia || '—')}</b></span>
@@ -284,12 +294,28 @@ function detalleVinculoPago(fa) {
       ${p.saldo ? `<span>${p.esperaCerrada ? 'Diferencia al cerrar' : 'Saldo sin factura'} <b class="n">G. ${gs(p.saldo)}</b></span>` : ''}</div>`).join('')}`;
 }
 const detalleFactura = (fa, incluirPago = true) => `<div class="grilla"><span>Número <b>${esc(fa.numero)}</b></span><span>Medio <b>${esc(fa.medio || '—')}</b></span>
-  <span>Local <b>${esc(fa.local || '—')}</b></span>${fa.pagada ? `<span>Pagada <b>${esc(fa.fecha_pago || '—')}</b></span>` : ''}</div>
+  <span>Local <b>${esc(fa.local || '—')}</b></span>${fa.pagada && !fa.respaldo ? `<span>Pagada <b>${esc(fa.fecha_pago || '—')}</b></span>` : ''}</div>
   ${incluirPago ? detalleVinculoPago(fa) : ''}
   ${renglonesTabla(datos.items.filter((i) => i.factura === fa.id))}`;
 const facturaDesplegable = (fa, conProveedor, incluirPago = true) => desplegable('f:' + fa.id,
   `<span class="n">${esc(fa.fecha)}</span>${conProveedor ? `<b>${esc(fa.proveedor)}</b>` : ''}<span>${esc(fa.numero)}</span><span class="n">${gs(fa.total)}</span>${tagFactura(fa)}`,
   detalleFactura(fa, incluirPago));
+
+function selectorVinculoPago(p) {
+  if (!datos.puedeVincularPagos || !p.versionEspera || !p.facturasVinculables?.length) return '';
+  const facturas = nuevaPrimero(p.facturasVinculables).map(f => `<label>
+    <input type="checkbox" data-factura-vinculo="${esc(f.id)}" data-version="${esc(f.version)}" data-total="${f.total}">
+    <span>${esc(f.numero || 'Sin número')} · ${esc(f.fecha)} · G. ${gs(f.total)}</span>
+  </label>`).join('');
+  return desplegable('v:' + p.id, '<b>Vincular facturas</b>', `<fieldset class="form selector-vinculo"
+    data-id-pago="${esc(p.id)}" data-version="${esc(p.versionEspera)}" data-saldo="${p.saldo}">
+    <legend>Saldo disponible G. ${gs(p.saldo)}</legend>
+    ${facturas}
+    <div class="acciones"><span data-resumen-vinculo role="status">Seleccionado G. 0</span>
+      <button type="button" class="boton primario" data-vincular-pago disabled>Confirmar vínculo</button></div>
+    <p class="error" role="alert" hidden></p>
+  </fieldset>`);
+}
 
 // Columna: { k, t, tipo: texto|gs|num|fecha|dias, opt (se oculta en celular), html (celda propia) }
 const TABS = {
@@ -376,7 +402,10 @@ const TABS = {
       { k: 'proveedor', t: 'Proveedor' }, { k: 'saldoFavor', t: 'Saldo a favor', tipo: 'gs' }, { k: 'fecha', t: 'Último pago', tipo: 'fecha' },
       { k: 'referencia', t: 'Pagos con saldo', opt: true },
     ] : [
-      { k: 'proveedor', t: 'Proveedor' }, { k: 'monto', t: 'Monto', tipo: 'gs' }, { k: 'fecha', t: 'Fecha', tipo: 'fecha' },
+      { k: 'proveedor', t: 'Proveedor' }, { k: 'monto', t: 'Monto', tipo: 'gs' },
+      // El boton va con la fecha: en el celular es la ultima columna que entra en pantalla.
+      { k: 'fecha', t: 'Fecha', tipo: 'fecha', html: x => esc(x.fecha) +
+        (datos.puedeCerrarEspera && x.versionEspera && !x.esperaCerrada ? ` <button type="button" class="boton chico" data-cerrar-espera="${esc(x.id)}" title="Quitar de la espera">Quitar</button>` : '') },
       { k: 'medio', t: 'Medio', opt: true }, { k: 'referencia', t: 'Referencia', opt: true },
       { k: 'saldo', t: 'Estado', tipo: 'gs', html: x => x.adelanto ? `<span class="tag t-azul">${esc(x.estadoAdelanto)}</span>` : estadoPago(x) },
     ];
@@ -396,6 +425,7 @@ const TABS = {
         ${p.saldo ? `<span>${p.esperaCerrada ? 'Diferencia al cerrar' : 'Saldo sin factura'} <b class="n">${gs(p.saldo)}</b></span>` : ''}</div>
         ${aplicadas.length ? `<div class="titulo-det">Documentos aplicados</div>${aplicadas.join('')}` : ''}
         ${p.esperadas.length ? `<div class="titulo-det">${p.esperaCerrada ? 'Facturas que esperaba' : 'Facturas que espera'}</div><div class="chips">${p.esperadas.map((n) => `<span class="chip">${esc(n)}</span>`).join('')}</div>` : ''}
+        ${selectorVinculoPago(p)}
         ${datos.puedeCerrarEspera && p.versionEspera && !p.esperaCerrada ? `<div class="acciones"><button type="button" class="boton" data-cerrar-espera="${esc(p.id)}">Quitar de la espera</button></div>` : ''}`;
     };
     const detalle = (x) => !x.grupo ? detallePago(x) : nuevaPrimero(x.grupo).map((p) => desplegable('p:' + p.id,
@@ -485,10 +515,10 @@ const TABS = {
       { k: 'proveedores', t: 'Proveedores', opt: true },
     ];
     const detalle = (x) => {
-      const lista = (x.compras.length ? x.compras : x.todas).slice().sort((a, b) => (fecha(b.fecha) ?? 0) - (fecha(a.fecha) ?? 0)).slice(0, 30);
+      const lista = (x.compras.length ? x.compras : x.todas).slice().sort((a, b) => (fecha(b.fecha) ?? 0) - (fecha(a.fecha) ?? 0));
       return `<div class="grilla"><span>Categoría <b>${esc(x.categoria || '—')}</b></span><span>Última compra <b>${esc(x.ultimaTxt || 'nunca')}</b></span></div>
-        ${lista.length ? `<div class="titulo-det">${x.compras.length ? `Compras ${esc(nombrePeriodo)}` : 'Últimas compras'}</div>${tabla([['Fecha'], ['Proveedor'], ['Cantidad', 1], ['Precio', 1], ['Subtotal', 1]], lista.map((i) =>
-          `<tr><td>${esc(i.fecha)}</td><td>${esc(i.proveedor)}</td><td class="der-al n">${cant(i.cantidad)} ${esc(i.unidad)}</td><td class="der-al n">${gs(i.cantidad ? i.subtotal / i.cantidad : 0)}</td><td class="der-al n">${gs(i.subtotal)}</td></tr>`))}`
+        ${lista.length ? `<div class="titulo-det">${x.compras.length ? `Compras ${esc(nombrePeriodo)}` : 'Últimas compras'}</div>${tabla([['Fecha'], ['Proveedor'], ['Cantidad', 1], ['Marcado'], ['Precio', 1], ['Subtotal', 1]], lista.map((i) =>
+          `<tr class="${i.marcado ? 'compra-marcada' : ''}"><td>${esc(i.fecha)}</td><td>${esc(i.proveedor)}</td><td class="der-al n">${cant(i.cantidad)} ${esc(i.unidad)}</td><td>${casillaMarcaCompra(i)}</td><td class="der-al n">${gs(i.cantidad ? i.subtotal / i.cantidad : 0)}</td><td class="der-al n">${gs(i.subtotal)}</td></tr>`))}`
           : '<span class="tenue">Nunca se compró desde que se usa el bot.</span>'}`;
     };
     return { filtros, filas, columnas, suma: 'gasto', orden: ['gasto', -1], id: (x) => clave(x.producto), detalle };
@@ -497,7 +527,8 @@ const TABS = {
   lecturas() {
     const filas = datos.lecturas.filter((x) => coincide(x, ['proveedor', 'numero', 'motivo', 'leido_por', 'texto']));
     const columnas = [
-      { k: 'proveedor', t: 'Proveedor leído' }, { k: 'total', t: 'Total', tipo: 'gs' }, { k: 'fecha', t: 'Fecha', tipo: 'fecha' },
+      { k: 'proveedor', t: 'Proveedor leído' }, { k: 'total', t: 'Total', tipo: 'gs' },
+      { k: 'fecha', t: 'Fecha', tipo: 'fecha', html: (x) => `${esc(x.fecha)} <button type="button" class="boton chico peligro" data-borrar-lectura="${esc(x.id)}" title="Borrar esta lectura">Borrar</button>` },
       { k: 'motivo', t: 'Por qué', html: (x) => `<span class="tag t-ambar">${esc(x.motivo || 'revisar')}</span>` },
       { k: 'leido_por', t: 'Mandó', opt: true },
     ];
@@ -508,7 +539,41 @@ const TABS = {
 // --- Lecturas: correccion desde el panel. El borrador vive aca, asi un redibujo no pierde lo escrito. ---
 const borradores = new Map();
 const API_LECTURA = API.replace(/datos$/, 'lectura');
+const API_DESCARTAR_LECTURA = API.replace(/datos$/, 'lectura/descartar');
 const API_CERRAR_ESPERA = API.replace(/datos$/, 'pago/cerrar-espera');
+const API_VINCULAR_PAGO = API.replace(/datos$/, 'pago/vincular');
+const API_MARCAR_COMPRA = API.replace(/datos$/, 'producto/marcar');
+const marcasGuardando = new Set();
+
+function casillaMarcaCompra(item) {
+  if (!item.marcaId) return '<span title="Marca no disponible">—</span>';
+  return `<input type="checkbox" class="marca-compra" data-marca-compra="${esc(item.marcaId)}" aria-label="Marcar compra de ${esc(item.producto)} del ${esc(item.fecha)}"${item.marcado ? ' checked' : ''}${marcasGuardando.has(item.marcaId) ? ' disabled' : ''}>`;
+}
+
+async function guardarMarcaCompra(casilla) {
+  const id = casilla.dataset.marcaCompra;
+  if (marcasGuardando.has(id)) return;
+  marcasGuardando.add(id);
+  casilla.disabled = true;
+  try {
+    const r = await fetch(API_MARCAR_COMPRA, { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id, marcado: casilla.checked }) });
+    const resultado = await r.json().catch(() => ({}));
+    if (!r.ok || !resultado.ok) return toast(resultado.error || (r.status === 401 ? 'El link venció. Pedí uno nuevo con /panel.' : 'No se pudo guardar la marca. Actualizá el panel.'));
+    const item = datos?.items.find(i => i.marcaId === id);
+    if (item) item.marcado = resultado.marcado;
+    await cargar();
+  } catch {
+    toast('No se pudo confirmar la marca. Actualizá el panel para verificarla.');
+  } finally {
+    marcasGuardando.delete(id);
+    const visible = document.querySelector(`[data-marca-compra="${CSS.escape(id)}"]`) ?? casilla;
+    visible.disabled = false;
+    visible.checked = datos?.items.find(i => i.marcaId === id)?.marcado === true;
+    visible.closest?.('tr')?.classList.toggle('compra-marcada', visible.checked);
+    if (document.activeElement === document.body) visible.focus?.({ preventScroll: true });
+  }
+}
 const conocido = () => new Set([...datos.catalogo.map((c) => clave(c.producto)), ...datos.proveedores.flatMap((p) => p.productos.map(clave))]);
 function borrador(l) {
   if (!borradores.has(l.id)) {
@@ -591,6 +656,47 @@ function reflejarEsperasCerradas() {
   }
 }
 
+function revisarSeleccionPago(form) {
+  const elegidas = [...form.querySelectorAll('[data-factura-vinculo]:checked')];
+  const total = elegidas.reduce((s, f) => s + Number(f.dataset.total), 0);
+  const saldo = Number(form.dataset.saldo) - total;
+  form.querySelector('[data-resumen-vinculo]').textContent = saldo < 0 ? `La selección supera el saldo por G. ${gs(-saldo)}.` :
+    `Seleccionado G. ${gs(total)} · Saldo restante G. ${gs(saldo)}`;
+  form.querySelector('[data-vincular-pago]').disabled = !elegidas.length || saldo < 0;
+  return saldo >= 0 ? elegidas : [];
+}
+
+async function vincularPago(boton) {
+  const form = boton.closest('.selector-vinculo');
+  const elegidas = revisarSeleccionPago(form);
+  if (!elegidas.length) return;
+  const error = form.querySelector('[role="alert"]');
+  error.hidden = true;
+  form.disabled = true;
+  try {
+    const facturas = elegidas.map(f => ({ id: f.dataset.facturaVinculo, version: f.dataset.version }));
+    const r = await fetch(API_VINCULAR_PAGO, { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: form.dataset.idPago, version: form.dataset.version, facturas }) });
+    const resultado = await r.json().catch(() => ({}));
+    if (!r.ok || !resultado.ok) {
+      error.textContent = resultado.error || (r.status === 401 ? 'El link venció o no tenés permiso para vincular pagos.' : 'No se pudo vincular. Actualizá el panel.');
+      error.hidden = false;
+      return;
+    }
+    ++cargaActiva;
+    const pago = datos.pagos.find(p => p.id === form.dataset.idPago);
+    if (pago) pago.facturasVinculables = [];
+    internos.delete('v:' + form.dataset.idPago);
+    dibujar();
+    toast(resultado.saldo ? `Vínculo guardado. Quedan G. ${gs(resultado.saldo)} por documentar.` :
+      pago?.esperadas.length ? 'Vínculo guardado. Quedan facturas reservadas por cargar.' : 'Vínculo guardado. El pago quedó documentado.');
+    await cargar({ actualizar: true });
+  } catch {
+    error.textContent = 'No se pudo confirmar el vínculo. Actualizá el panel para revisar si se guardó.';
+    error.hidden = false;
+  } finally { form.disabled = false; }
+}
+
 async function cerrarEspera(boton) {
   const pago = datos.pagos.find(p => p.id === boton.dataset.cerrarEspera);
   if (!pago?.versionEspera || !confirm(`¿Quitar de la espera el pago de ${pago.proveedor || 'proveedor sin identificar'} por G. ${gs(pago.monto)}? El pago quedará en el historial y su diferencia dejará de estar disponible para aplicar.`)) return;
@@ -608,6 +714,30 @@ async function cerrarEspera(boton) {
     toast('No se pudo confirmar el cierre. Actualizá el panel para verificarlo.');
   } finally { boton.disabled = false; }
 }
+// La lectura ya se resolvio: sale de la lista aunque la recarga traiga todavia la copia vieja.
+async function cerrarLecturaEnPantalla(l, aviso) {
+  borradores.delete(l.id); vista.abiertos.delete('lecturas:' + l.id);
+  lecturasResueltas.set(l.id, l.version);
+  ++cargaActiva;
+  datos.lecturas = datos.lecturas.filter(x => x.id !== l.id);
+  dibujar();
+  toast(aviso);
+  await cargar({ actualizar: true });
+}
+async function borrarLectura(boton) {
+  const l = datos.lecturas.find((x) => x.id === boton.dataset.borrarLectura);
+  if (!l || !confirm(`¿Borrar la lectura de ${l.proveedor || 'proveedor sin identificar'} por G. ${gs(l.total)}? Sale de la lista y no se carga ninguna factura. Si mandan otra foto de esa factura, se lee de nuevo.`)) return;
+  boton.disabled = true;
+  try {
+    const r = await fetch(API_DESCARTAR_LECTURA, { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: l.id, version: l.version }) });
+    const respuesta = await r.json().catch(() => ({}));
+    if (!r.ok || !respuesta.ok) return toast(respuesta.error || (r.status === 401 ? 'El link venció o no tenés permiso. Pedí uno nuevo con /panel.' : 'No se pudo borrar. Actualizá y probá de nuevo.'));
+    await cerrarLecturaEnPantalla(l, 'Lectura borrada.');
+  } catch {
+    toast('No se pudo confirmar. Actualizá el panel para ver si se borró.');
+  } finally { boton.disabled = false; }
+}
 async function guardarLectura(boton) {
   const l = datos.lecturas.find((x) => x.id === boton.dataset.guardar), b = l && borradores.get(l.id);
   if (!b) return;
@@ -619,13 +749,7 @@ async function guardarLectura(boton) {
     const respuesta = await r.json().catch(() => ({}));
     if (r.status === 401) { b.error = 'El link venció o no tenés permiso. Pedí uno nuevo con /panel.'; return dibujar(); }
     if (!r.ok) { b.error = respuesta.error || 'No se pudo guardar. Probá de nuevo en un rato.'; return dibujar(); }
-    borradores.delete(l.id); vista.abiertos.delete('lecturas:' + l.id);
-    lecturasResueltas.set(l.id, l.version);
-    ++cargaActiva;
-    datos.lecturas = datos.lecturas.filter(x => x.id !== l.id);
-    dibujar();
-    toast(respuesta.existente ? 'Lectura vinculada a la factura existente.' : 'Factura cargada en el libro.');
-    await cargar({ actualizar: true });
+    await cerrarLecturaEnPantalla(l, respuesta.existente ? 'Lectura vinculada a la factura existente.' : 'Factura cargada en el libro.');
   } catch {
     b.error = 'Sin conexión. No se guardó; probá de nuevo.'; dibujar();
   }
@@ -762,8 +886,12 @@ caja.addEventListener('click', (e) => {
   }
   const sub = e.target.closest('[data-sub]');
   if (sub) { vista.sub[sub.dataset.id] = sub.dataset.sub; return dibujar(); }
+  const vincular = e.target.closest('button[data-vincular-pago]');
+  if (vincular) return vincularPago(vincular);
   const cierre = e.target.closest('button[data-cerrar-espera]');
   if (cierre) return cerrarEspera(cierre);
+  const borrar = e.target.closest('button[data-borrar-lectura]');
+  if (borrar) return borrarLectura(borrar);
   const boton = e.target.closest('button[data-l], button[data-guardar], button[data-descartar]');
   if (boton) {
     if (boton.dataset.guardar) return guardarLectura(boton);
@@ -781,8 +909,13 @@ caja.addEventListener('click', (e) => {
 // toggle no burbujea: se escucha en captura.
 caja.addEventListener('toggle', (e) => { const k = e.target.dataset?.k; if (k) e.target.open ? internos.add(k) : internos.delete(k); }, true);
 caja.addEventListener('input', alEscribir);
-caja.addEventListener('change', alEscribir);
+caja.addEventListener('change', e => {
+  if (e.target.hasAttribute?.('data-factura-vinculo')) revisarSeleccionPago(e.target.closest('.selector-vinculo'));
+  else if (e.target.hasAttribute?.('data-marca-compra')) guardarMarcaCompra(e.target);
+  else alEscribir(e);
+});
 caja.addEventListener('keydown', (e) => {
+  if (e.target.closest?.('button')) return;
   const tr = e.target.closest?.('tr.fila');
   if (tr && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); alternar(tr); }
 });
@@ -825,7 +958,7 @@ async function cargar({ actualizar = false } = {}) {
 }
 document.getElementById('actualizar').addEventListener('click', () => cargar({ actualizar: true }));
 // No se recarga mientras alguien escribe en un formulario de Lecturas.
-setInterval(() => { if (!document.hidden && !document.activeElement?.closest?.('.form')) cargar(); }, 120000);
+setInterval(() => { if (!document.hidden && !document.activeElement?.closest?.('.form') && !document.querySelector('details[open] > div > .selector-vinculo')) cargar(); }, 120000);
 dibujar();
 cargar();
 </script>
